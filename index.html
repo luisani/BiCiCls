@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deine Messfahrt</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+<style>
+  :root { --gruen: #1f7a54; --hell: #e8f3ed; --rand: #dde2df; --text: #1c2320; --grau: #66706b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 18px/1.45 -apple-system, "Segoe UI", sans-serif; color: var(--text); background: #f5f6f4; padding: 0 16px 96px; }
+  header, main { max-width: 1100px; margin: 0 auto; }
+  header { padding: 14px 0; }
+  #teil { display: flex; justify-content: space-between; font-size: 15px; color: var(--grau); }
+  #weg { position: relative; height: 34px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  #weg::before, #strecke { content: ""; position: absolute; left: 0; bottom: 4px; height: 6px; border-radius: 3px; }
+  #weg::before { right: 0; background: var(--rand); }
+  #strecke { background: var(--gruen); transition: width .4s; }
+  #rad { position: absolute; bottom: 7px; width: 34px; transform: translateX(-50%); transition: left .4s; }
+  main { display: grid; gap: 16px; }
+  /* Reihenfolge: erst Info, dann Daten, dann Frage */
+  main.mitBild { grid-template-columns: minmax(300px, 2fr) 3fr; grid-template-rows: auto 1fr; align-items: start; }
+  main.mitBild #aufgabe { grid-area: 1 / 1; }
+  main.mitBild #bild { grid-area: 1 / 2 / span 2; }
+  main.mitBild #frage { grid-area: 2 / 1; }
+  @media (max-width: 800px) {
+    main.mitBild { grid-template-columns: 1fr; grid-template-rows: none; }
+    main.mitBild #aufgabe, main.mitBild #bild, main.mitBild #frage { grid-area: auto; }
+  }
+  .info { background: var(--hell); border-radius: 12px; padding: 12px 16px; white-space: pre-line; }
+  .frageText { margin: 0; font-size: 20px; }
+  td.spalte { background: #fdf5e3; font-weight: 600; }
+  tr.weg td { color: #d55e00; text-decoration: line-through; }
+  .karteikarte { background: #fff; border: 1px solid var(--rand); border-radius: 16px; padding: 22px; min-width: 0; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  button, select { font: inherit; color: var(--text); background: #fff; border: 2px solid var(--rand); border-radius: 12px; padding: 11px 16px; cursor: pointer; }
+  button:disabled { opacity: .35; cursor: default; }
+  .antwort { display: block; width: 100%; text-align: left; margin-top: 10px; }
+  .antwort.richtig, .antwort.gewaehlt { border-color: var(--gruen); background: var(--hell); }
+  .antwort.falsch { border-color: #d9a441; background: #fdf5e3; animation: wackeln .3s; }
+  @keyframes wackeln { 33% { transform: translateX(-6px); } 66% { transform: translateX(6px); } }
+  .haupt { background: var(--gruen); border-color: var(--gruen); color: #fff; }
+  #meldung { margin-top: 14px; font-weight: 600; min-height: 1.45em; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--rand); z-index: 2000; }
+  #bild { padding: 8px; }
+  #karte { height: 52vh; border-radius: 10px; }
+  #diagrammBox { position: relative; height: 48vh; }
+  .scroll { overflow: auto; max-height: 52vh; }
+  table { border-collapse: collapse; font-size: 14px; width: 100%; }
+  th, td { border-bottom: 1px solid var(--rand); padding: 9px 8px; text-align: right; white-space: nowrap; }
+  th { position: sticky; top: 0; background: #fff; }
+  /* dvh rechnet die Leisten von Safari mit ein, vh nicht */
+  #karte { height: 52dvh; }
+  #diagrammBox { height: 48dvh; }
+  .scroll { max-height: 52dvh; }
+  /* Tablets: enger, damit Frage und Knöpfe ohne Scrollen sichtbar sind */
+  @media (max-height: 1200px) {
+    body { font-size: 16px; padding-bottom: 76px; }
+    header { padding: 6px 0; }
+    #weg { height: 28px; }
+    main, main.mitBild { gap: 10px; }
+    .karteikarte { padding: 14px; }
+    #bild { padding: 8px; }
+    h1 { font-size: 20px; margin-bottom: 6px; }
+    p { margin: 8px 0; }
+    .info { padding: 8px 12px; margin: 0; }
+    .frageText { font-size: 17px; }
+    button, select { padding: 8px 14px; }
+    .antwort { margin-top: 6px; }
+    #meldung { margin-top: 8px; }
+    footer { padding-top: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  }
+  /* Hochformat in einer Spalte: Daten kleiner, damit die Frage darunter passt */
+  @media (max-width: 800px) {
+    #karte, #diagrammBox { height: 34dvh; }
+    .scroll { max-height: 34dvh; }
+  }
+  tr.richtig td { background: var(--hell); }
+  .zahl { font-size: 40px; font-weight: 700; color: var(--gruen); }
+  input[type=file] { display: block; margin-top: 8px; font: inherit; max-width: 100%; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <div id="teil"><span id="teilName"></span><span id="zaehler"></span></div>
+  <div id="weg">
+    <div id="strecke"></div>
+    <svg id="rad" viewBox="0 0 34 22" fill="none" stroke="#1c2320" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="7" cy="15" r="6"/><circle cx="27" cy="15" r="6"/><path d="M7 15 13 7h10l4 8M13 7l4 8 6-8M11 4h4M23 7l-2-4h3"/>
+    </svg>
+  </div>
+</header>
+
+<main>
+  <div class="karteikarte" id="aufgabe"></div>
+  <div class="karteikarte" id="bild" hidden>
+    <div id="karte" hidden></div>
+    <div class="scroll" id="tabelle" hidden></div>
+    <div id="diagrammBox" hidden><canvas id="diagramm"></canvas></div>
+    <p id="bildHinweis"></p>
+  </div>
+  <div class="karteikarte" id="frage" hidden></div>
+</main>
+
+<footer>
+  <button id="zurueck">Zurück</button>
+  <button id="neu">Neu starten</button>
+  <button id="weiter" class="haupt">Weiter</button>
+</footer>
+
+<script>
+const GROESSEN = {
+  "SEN55_PM2.5": "Feinstaub PM2.5 (µg/m³)",
+  "SEN55_PM10": "Feinstaub PM10 (µg/m³)",
+  "SEN55_PM1": "Feinstaub PM1 (µg/m³)",
+  "BME_Temp": "Temperatur (°C)",
+  "BME_Humidity": "Luftfeuchte (%)"
+};
+const NAMEN = ["Park/Wald", "Wohngebiet"];
+const FARBEN = ["#1f7a54", "#d55e00"];
+const LINIEN = ["#1c2320", "#d55e00", "#0072b2", "#1f7a54", "#cc79a7"];
+const SPEICHER = "messfahrt3";
+const $ = id => document.getElementById(id);
+
+// ---------- Zustand ----------
+const leer = () => ({ schritt: 0, fertig: {}, wahl: {}, filter: {}, abschnitte: [null, null], groesse: "SEN55_PM2.5", dateien: [], meine: 0 });
+let zustand = leer();
+let fahrten = [];
+
+function speichern() {
+  try { localStorage.setItem(SPEICHER, JSON.stringify(zustand)); } catch (e) {}
+}
+
+// ---------- Daten ----------
+function parsen(name, text) {
+  const zeilen = text.trim().split(/\r?\n/).map(z => z.replace(/;$/, "").split(";"));
+  const kopf = zeilen.shift();
+  if (!["Datum", "Uhrzeit", "Latitude", "Longitude"].every(s => kopf.includes(s))) return null;
+  const gut = zeilen.filter(z => z.length === kopf.length);
+  const werte = gut.map(z => {
+    const w = Object.fromEntries(kopf.map((k, i) => [k, parseFloat(z[i])]));
+    const [t, m, j] = z[kopf.indexOf("Datum")].split("/");
+    w.zeit = new Date(`${j}-${m}-${t}T${z[kopf.indexOf("Uhrzeit")]}`).getTime();
+    return w;
+  });
+  return werte.length ? { name, kopf, zeilen: gut, werte } : null;
+}
+
+function hinzufuegen(name, text) {
+  // Genau dieselbe Datei nicht doppelt laden
+  const schonDa = zustand.dateien.findIndex(d => d.text === text);
+  if (schonDa >= 0) { zustand.meine = schonDa; return true; }
+  // Verschiedene Sensoren können gleich benannte Dateien haben: durchnummerieren
+  const basis = name.replace(/\.csv$/i, "");
+  for (let n = 2; fahrten.some(f => f.name === name); n++) name = `${basis} (${n}).csv`;
+  const fahrt = parsen(name, text);
+  if (!fahrt) { alert(name + ": Das ist keine Sensordatei."); return false; }
+  fahrten.push(fahrt);
+  zustand.dateien.push({ name, text });
+  // Beim ersten Schritt ist die zuletzt gewählte Datei "meine Fahrt".
+  if (schritte[zustand.schritt].laden === 1) zustand.meine = fahrten.length - 1;
+  speichern();
+  return true;
+}
+
+const meine = () => fahrten[zustand.meine] || fahrten[0];
+const hatGps = w => Number.isFinite(w.Latitude) && Number.isFinite(w.Longitude);
+const uhr = t => new Date(t).toLocaleTimeString("de-DE");
+const zahl = x => Number.isFinite(x) ? x.toFixed(1).replace(".", ",") : "–";
+
+function meter(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.Longitude - a.Longitude) * r * Math.cos(a.Latitude * r);
+  const y = (b.Latitude - a.Latitude) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+
+function quantil(zahlen, q) {
+  const s = zahlen.filter(Number.isFinite).sort((a, b) => a - b);
+  return s[Math.floor((s.length - 1) * q)];
+}
+
+function regeln(fahrt) {
+  const g = zustand.groesse;
+  const alle = fahrt.werte.map(w => w[g]);
+  const q1 = quantil(alle, 0.25), q3 = quantil(alle, 0.75);
+  const start = fahrt.werte[0].zeit + 3 * 60000;
+  const sprung = new Set();
+  let letzter = null, inFolge = 0;
+  for (const w of fahrt.werte.filter(hatGps)) {
+    const zuSchnell = letzter && meter(letzter, w) / Math.max(1, (w.zeit - letzter.zeit) / 1000) > 50 / 3.6;
+    // Nach 10 Sprüngen in Folge war wohl der alte Punkt falsch.
+    if (zuSchnell && ++inFolge <= 10) sprung.add(w);
+    else { letzter = w; inFolge = 0; }
+  }
+  return {
+    gps: w => !hatGps(w),
+    start: w => w.zeit < start,
+    sprung: w => sprung.has(w),
+    aus: w => w[g] < q1 - 3 * (q3 - q1) || w[g] > q3 + 3 * (q3 - q1)
+  };
+}
+
+function sauber(fahrt) {
+  const r = regeln(fahrt);
+  const aktiv = Object.keys(zustand.filter);
+  return fahrt.werte.filter(w => !aktiv.some(id => r[id](w)));
+}
+
+const punkte = () => sauber(meine()).filter(w => hatGps(w) && Number.isFinite(w[zustand.groesse]));
+const imAbschnitt = (w, a) => a && w.zeit >= a.von && w.zeit <= a.bis;
+
+function mittel(werte) {
+  const z = werte.map(w => w[zustand.groesse]).filter(Number.isFinite);
+  return z.length ? z.reduce((a, b) => a + b, 0) / z.length : NaN;
+}
+
+const abschnittsMittel = i => mittel(sauber(meine()).filter(w => imAbschnitt(w, zustand.abschnitte[i])));
+
+// ---------- Schritte ----------
+// info: steht vor der Frage. bild: die Daten dazu.
+// richtig: Nummer der richtigen Antwort. Ohne "richtig" ist jede Antwort in Ordnung.
+function frage(teil, id, titel, info, bild, antworten, richtig, erklaerung, extra) {
+  return { teil, id, titel, info, bild, antworten, richtig, erklaerung, ...extra };
+}
+
+const schritte = [
+  { teil: "Daten", id: "laden", laden: 1, titel: "Welche Fahrt ist deine?", text: "Tippe deine Fahrt an oder wähle die Datei vom Sensor aus." },
+  frage("Daten", "takt", "Wie oft hat dein Sensor gemessen?",
+    "Jede Zeile in der Tabelle ist eine Messung. In der Spalte „Uhrzeit“ steht, wann sie gemacht wurde.", "tabelle",
+    ["Ungefähr jede Sekunde", "Ungefähr jede Minute", "Nur beim Anhalten"],
+    () => (meine().werte.at(-1).zeit - meine().werte[0].zeit) / meine().werte.length < 5000 ? 0 : 1,
+    () => `Es sind ${meine().werte.length} Messungen zusammengekommen.`, { spalte: "Uhrzeit" }),
+  frage("Verstehen", "pm", "Was bedeutet PM2.5?",
+    "Feinstaub sind winzige Teilchen in der Luft, zum Beispiel aus Auspuffen, Reifenabrieb oder Kaminen. PM steht für „particulate matter“. Die Zahl dahinter nennt die größte Teilchengröße in Mikrometern (µm). Gemessen wird, wie viele Mikrogramm davon in einem Kubikmeter Luft schweben.\nEin Haar ist ungefähr 70 µm dick.", "tabelle",
+    ["Staubteilchen, die höchstens 2,5 µm groß sind", "2,5 Gramm Staub pro Liter Luft", "Wie laut der Verkehr ist"], 0,
+    "Genau diese kleinen Teilchen kommen tief in die Lunge.", { spalte: "SEN55_PM2.5" }),
+  { teil: "Verstehen", id: "nofix", bild: "tabelle", nofix: true, titel: "Finde eine Zeile ohne GPS",
+    info: "Latitude und Longitude geben an, wo du warst. Das GPS bestimmt die Position mit Satelliten. Findet es nicht genug, zum Beispiel kurz nach dem Einschalten, steht dort NOFIX.", spalte: "Latitude", text: "Tippe in der Tabelle auf eine Zeile, in der keine Position steht." },
+
+  frage("Bereinigen", "f_gps", "Warum stören Zeilen ohne GPS auf der Karte?",
+    "Um einen Messwert auf eine Karte zu setzen, braucht man zwei Angaben: Breitengrad (Latitude) und Längengrad (Longitude).", "tabelle",
+    ["Man weiß nicht, wo gemessen wurde", "Die Messwerte sind dann immer falsch", "Die Datei wird zu groß"], 0,
+    "Ohne Position kein Punkt auf der Karte.", { filter: "gps", spalte: "Latitude" }),
+  frage("Bereinigen", "f_start", "Warum sind die ersten Minuten oft unbrauchbar?",
+    "Vor der Fahrt liegt der Sensor oft drinnen. Gehäuse und Fühler sind dann noch wärmer als die Luft draußen. Schau dir die Temperatur am Anfang der Fahrt an.", "diagramm",
+    ["Man fährt am Anfang zu langsam", "Der Sensor muss sich erst an die Außenluft anpassen", "Morgens gibt es keinen Feinstaub"], 1,
+    "Wir lassen die ersten 3 Minuten weg.", { filter: "start", kurve: "BME_Temp" }),
+  frage("Bereinigen", "f_sprung", "Was ist ein GPS-Sprung?",
+    "Gebäude und Bäume stören das Satellitensignal. Dann rechnet das GPS manchmal eine falsche Position aus. Mit dem Rad bist du selten schneller als 50 km/h.", "karte",
+    ["Du bist über einen Bordstein gesprungen", "Die Position liegt kurz weit neben dem echten Ort", "Die Uhr springt auf Winterzeit"], 1,
+    "Punkte, für die du schneller als 50 km/h gewesen sein müsstest, lassen wir weg.", { filter: "sprung" }),
+  frage("Bereinigen", "f_aus", "Ein Wert ist plötzlich viel höher als alle anderen. Was machst du zuerst?",
+    "Ein Ausreißer ist ein Wert, der weit weg von allen anderen liegt. Er kann ein Messfehler sein. Er kann aber auch echt sein, wenn zum Beispiel ein Lkw direkt vor dir Gas gibt.", "diagramm",
+    ["Sofort löschen", "Prüfen, was dort los war", "Alle anderen Werte anpassen"], 1,
+    "Erst prüfen, dann entscheiden. Jetzt blenden wir die Ausreißer aus.", { filter: "aus", kurve: "wahl" }),
+  frage("Bereinigen", "prozent", "Wie viel deiner Daten ist insgesamt weggefallen?",
+    "So rechnest du den Anteil aus: weggefallene Messungen geteilt durch alle Messungen, mal 100.", "bilanz",
+    ["Weniger als 20 %", "20 bis 50 %", "Mehr als 50 %"],
+    () => { const a = anteil(); return a < 20 ? 0 : a <= 50 ? 1 : 2; },
+    () => `Es sind ${Math.round(anteil())} %. So viel Arbeit steckt im Aufräumen.`),
+
+  { teil: "Karte", id: "karte", bild: "karte", farbig: true, wahlGroesse: true, titel: "Deine Strecke", text: "Blau ist niedrig, Rot ist hoch. Wähle aus, was du sehen willst, und erkunde die Karte." },
+  { teil: "Karte", id: "max", bild: "karte", farbig: true, suche: true, titel: "Wo war der Wert am höchsten?", text: () => `Tippe die Stelle auf der Karte an. Gesucht: ${GROESSEN[zustand.groesse]}.` },
+  frage("Karte", "ursache", "Was könnte dort los gewesen sein?",
+    "Häufige Ursachen für hohe Werte: Verkehr (Abgase, Reifen, Bremsen), Baustellen (Staub) und im Winter Holzöfen. Bei Nebel zeigen solche Sensoren oft zu viel an. Der Kreis auf der Karte markiert den höchsten Wert.", "karte",
+    ["Viel Verkehr", "Baustelle", "Rauch aus Kaminen", "Nebel oder feuchte Luft", "Ich weiß es nicht"], null,
+    "Eine Vermutung ist ein guter Anfang.", { farbig: true, zeigeMax: true }),
+
+  { teil: "Abschnitte", id: "park", bild: "karte", abschnitt: 0, titel: "Wo war der Park oder Wald?", text: "Tippe auf deiner Strecke zuerst den Anfang und dann das Ende an." },
+  { teil: "Abschnitte", id: "wohn", bild: "karte", abschnitt: 1, titel: "Wo war das Wohngebiet?", text: "Wieder zuerst den Anfang, dann das Ende." },
+  frage("Abschnitte", "vergleich", "Wo war der Mittelwert höher?",
+    "Mittelwert: alle Werte eines Abschnitts zusammenzählen und durch ihre Anzahl teilen. Grün ist Park/Wald, Orange ist das Wohngebiet.", "karte",
+    ["Im Park/Wald", "Im Wohngebiet", "Kaum ein Unterschied"],
+    () => { const a = abschnittsMittel(0), b = abschnittsMittel(1); return Math.abs(a - b) <= 0.1 * Math.max(Math.abs(a), Math.abs(b)) ? 2 : a > b ? 0 : 1; },
+    "Unterschiede bis 10 % zählen wir als „kaum ein Unterschied“.",
+    { text: () => `${GROESSEN[zustand.groesse]}\nPark/Wald: ${zahl(abschnittsMittel(0))}\nWohngebiet: ${zahl(abschnittsMittel(1))}` }),
+
+  { teil: "Sensoren", id: "zweiter", laden: 2, titel: "Hol dir einen zweiten Sensor dazu", text: "Wähle die Fahrt einer anderen Gruppe." },
+  frage("Sensoren", "gleich", "Messen die Sensoren genau dasselbe?",
+    "Jede Linie ist ein Sensor. Seid ihr zusammen gefahren, kannst du die Werte zur selben Uhrzeit vergleichen. Tippe auf die Kurven, um einzelne Werte zu sehen.", "diagramm",
+    ["Ja, fast gleich", "Nein, deutlich verschieden", "Schwer zu sagen"], null,
+    "Vergleich auch mit den anderen: Haben sie dasselbe gesehen?"),
+  frage("Sensoren", "warum", "Woran können Unterschiede liegen?",
+    "Die Sensoren hängen an verschiedenen Stellen, sind nicht beliebig genau und sind nie exakt am selben Ort.", "diagramm",
+    ["Befestigung am Rad oder Rucksack", "Ungenauigkeit der Sensoren", "Abstand zwischen den Fahrenden", "Alles davon"], null,
+    "Alle diese Dinge spielen mit. Darum vergleicht man Messungen."),
+
+  { teil: "Fertig", id: "ende", ende: true, titel: "Geschafft!" }
+];
+
+function anteil() { return 100 * (1 - sauber(meine()).length / meine().werte.length); }
+
+// ---------- Anzeige ----------
+let karte, ebene, diagramm, anfang = null, versuche = 0, gezeigt = -1;
+
+function el(tag, text, klasse) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (klasse) e.className = klasse;
+  return e;
+}
+
+const wert = x => typeof x === "function" ? x() : x;
+const melden = text => $("meldung").textContent = text;
+
+function erledigt() {
+  zustand.fertig[schritte[zustand.schritt].id] = true;
+  $("weiter").disabled = false;
+  speichern();
+}
+
+function zeigen() {
+  const s = schritte[zustand.schritt];
+  const neuerSchritt = gezeigt !== zustand.schritt;
+  if (neuerSchritt) { anfang = null; versuche = 0; gezeigt = zustand.schritt; window.scrollTo(0, 0); }
+
+  $("teilName").textContent = s.teil;
+  $("zaehler").textContent = `${zustand.schritt + 1} von ${schritte.length}`;
+  const anteilWeg = 100 * zustand.schritt / (schritte.length - 1);
+  $("strecke").style.width = anteilWeg + "%";
+  $("rad").style.left = `clamp(17px, ${anteilWeg}%, calc(100% - 17px))`;
+
+  const box = $("aufgabe");
+  box.replaceChildren(el("h1", s.antworten ? (s.filter ? "Daten bereinigen" : "Schau dir die Daten an") : s.titel));
+  if (s.info) box.append(el("p", s.info, "info"));
+  if (s.text) { const p = el("p", wert(s.text)); p.style.whiteSpace = "pre-line"; box.append(p); }
+  const meldung = el("div"); meldung.id = "meldung"; meldung.setAttribute("aria-live", "polite");
+
+  if (s.laden) ladenAnzeigen(s, box);
+  if (s.wahlGroesse) {
+    const wahl = el("select");
+    wahl.append(...Object.entries(GROESSEN).map(([k, v]) => new Option(v, k)));
+    wahl.value = zustand.groesse;
+    wahl.onchange = () => { zustand.groesse = wahl.value; delete zustand.fertig.max; delete zustand.fertig.vergleich; speichern(); zeigen(); };
+    box.append(wahl);
+  }
+  if (s.ende) endeAnzeigen(box);
+  $("frage").replaceChildren();
+  $("frage").hidden = !s.antworten;
+  $("meldung")?.remove();
+  (s.antworten ? $("frage") : box).append(meldung);
+  if (s.antworten) frageAnzeigen(s, $("frage"), meldung);
+
+  $("bild").hidden = !s.bild;
+  document.querySelector("main").classList.toggle("mitBild", !!s.bild);
+  $("karte").hidden = s.bild !== "karte";
+  $("tabelle").hidden = s.bild !== "tabelle" && s.bild !== "bilanz";
+  $("diagrammBox").hidden = s.bild !== "diagramm";
+  bildZeichnen(s, neuerSchritt);
+
+  $("zurueck").disabled = zustand.schritt === 0;
+  $("weiter").hidden = !!s.ende;
+  $("weiter").disabled = !zustand.fertig[s.id];
+
+  // Schritte, bei denen es nichts zu tun gibt
+  if (s.id === "karte") erledigt();
+  if (s.nofix && !meine().werte.some(w => !hatGps(w))) { melden("Deine Fahrt hatte überall GPS. Weiter geht's."); erledigt(); }
+  if (s.suche && zustand.fertig.max) melden("Gefunden.");
+  if (s.abschnitt !== undefined && zustand.abschnitte[s.abschnitt]) melden("Markiert. Du kannst auch neu antippen.");
+  speichern();
+}
+
+function bildZeichnen(s, neuZentrieren) {
+  $("bildHinweis").textContent = "";
+  if (s.bild === "karte") karteZeichnen(s, neuZentrieren);
+  if (s.bild === "tabelle") tabelleZeichnen(s);
+  if (s.bild === "bilanz") bilanzZeichnen();
+  if (s.bild === "diagramm") diagrammZeichnen(s);
+}
+
+// Messungen, die der Filter dieses Schritts trifft (erst nach der Antwort markiert)
+function getroffen(s) {
+  if (!s.filter || !zustand.filter[s.filter]) return () => false;
+  return regeln(meine())[s.filter];
+}
+
+function bilanzZeichnen() {
+  const table = el("table");
+  const zeile = (a, b) => { const tr = el("tr"); tr.append(el("td", a), el("td", String(b))); table.append(tr); };
+  zeile("Messungen am Anfang", meine().werte.length);
+  zeile("Übrig nach dem Bereinigen", sauber(meine()).length);
+  zeile("Weggefallen", meine().werte.length - sauber(meine()).length);
+  $("tabelle").replaceChildren(table);
+}
+
+function ladenAnzeigen(s, box) {
+  const auswahl = el("div");
+  box.append(auswahl);
+  const fertigWennGenug = () => {
+    if (fahrten.length < s.laden) return;
+    erledigt();
+    melden(s.laden === 1 ? `Deine Fahrt: ${meine().name}` : `${fahrten.length} Sensoren geladen.`);
+  };
+  const datei = el("input");
+  datei.type = "file"; datei.accept = ".csv"; datei.multiple = true;
+  datei.onchange = async () => {
+    for (const d of datei.files) hinzufuegen(d.name, await d.text());
+    datei.value = "";
+    fertigWennGenug();
+  };
+  box.append(el("p", "Eigene Datei:"), datei);
+
+  // Vorbereitete Fahrten aus daten/liste.json
+  fetch("daten/liste.json", { cache: "no-store" }).then(r => r.json()).then(namen => {
+    for (const name of namen) {
+      const b = el("button", name.replace(".csv", ""), "antwort");
+      b.onclick = async () => {
+        const antwort = await fetch("daten/" + encodeURIComponent(name));
+        if (!antwort.ok) return alert(name + " wurde nicht gefunden.");
+        if (hinzufuegen(name, await antwort.text())) { speichern(); fertigWennGenug(); }
+      };
+      auswahl.append(b);
+    }
+  }).catch(() => {});
+  setTimeout(fertigWennGenug);
+}
+
+function frageAnzeigen(s, box, meldung) {
+  const richtig = s.richtig === null ? null : wert(s.richtig);
+  const knoepfe = s.antworten.map((text, i) => {
+    const b = el("button", text, "antwort");
+    b.onclick = () => antworten(i);
+    return b;
+  });
+  meldung.before(el("h2", s.titel, "frageText"), ...knoepfe);
+
+  function aufloesen(i) {
+    knoepfe.forEach(k => k.classList.remove("richtig", "gewaehlt", "falsch"));
+    knoepfe[i].classList.add(richtig === null ? "gewaehlt" : "richtig");
+    let text = wert(s.erklaerung);
+    if (s.filter) {
+      zustand.filter[s.filter] = true;
+      const treffer = meine().werte.filter(regeln(meine())[s.filter]).length;
+      text += treffer ? ` Betroffen waren ${treffer} Messungen.` : " Bei deiner Fahrt gab es das nicht. Gut so!";
+    }
+    setTimeout(() => melden(text));
+  }
+
+  function antworten(i) {
+    if (richtig !== null && i !== richtig) {
+      versuche++;
+      knoepfe[i].classList.add("falsch");
+      if (versuche < 2) return melden("Noch nicht ganz. Probier's nochmal.");
+      i = richtig;   // nach zwei Versuchen wird aufgelöst
+    }
+    zustand.wahl[s.id] = i;
+    aufloesen(i);
+    erledigt();
+    if (s.filter) bildZeichnen(s, false);   // zeigt, was der Filter trifft
+  }
+
+  if (zustand.fertig[s.id] && zustand.wahl[s.id] !== undefined) aufloesen(richtig ?? zustand.wahl[s.id]);
+}
+
+function tabelleZeichnen(s) {
+  const f = meine();
+  const spalten = ["Uhrzeit", "SEN55_PM2.5", "BME_Temp", "BME_Humidity", "Latitude", "Longitude"].filter(n => f.kopf.includes(n));
+  // Anfang der Datei und ein Stück mit GPS-Empfang zeigen
+  const erstesGps = f.werte.findIndex(hatGps);
+  const zeilen = f.zeilen.slice(0, 15);
+  if (erstesGps >= 15) zeilen.push(null, ...f.zeilen.slice(erstesGps, erstesGps + 10));
+  else zeilen.push(...f.zeilen.slice(15, 25));
+
+  const table = el("table");
+  const kopf = el("tr");
+  kopf.append(...spalten.map(n => el("th", n.replace("SEN55_", "").replace("BME_", ""))));
+  table.append(kopf);
+  for (const z of zeilen) {
+    const tr = el("tr");
+    if (!z) { const td = el("td", "…"); td.colSpan = spalten.length; tr.append(td); table.append(tr); continue; }
+    tr.append(...spalten.map(n => el("td", z[f.kopf.indexOf(n)], n === s.spalte ? "spalte" : "")));
+    if (getroffen(s)(f.werte[f.zeilen.indexOf(z)])) tr.className = "weg";
+    if (s.nofix) tr.onclick = () => {
+      if (z[f.kopf.indexOf("Latitude")] === "NOFIX" || !Number.isFinite(parseFloat(z[f.kopf.indexOf("Latitude")]))) {
+        tr.className = "richtig"; melden("Genau, hier fehlt die Position."); erledigt();
+      } else melden("Diese Zeile hat eine Position. Such weiter.");
+    };
+    table.append(tr);
+  }
+  $("tabelle").replaceChildren(table);
+}
+
+function farbe(v, min, max) {
+  const a = Math.min(1, Math.max(0, (v - min) / (max - min || 1)));
+  return `hsl(${240 - 240 * a}, 85%, 45%)`;
+}
+
+function karteZeichnen(s, neuZentrieren) {
+  if (!window.L) {
+    $("bildHinweis").textContent = "Die Karte konnte nicht geladen werden. Prüf die Internetverbindung und lade die Seite neu.";
+    erledigt();
+    return;
+  }
+  if (!karte) {
+    // Nicht die OSM-Server: die sperren Seiten, die als Datei geöffnet werden.
+    const strassen = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Karte © Esri" });
+    const satellit = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Bilder © Esri" });
+    karte = L.map("karte", { preferCanvas: true, layers: [strassen] }).setView([51.57, 7.01], 13);
+    L.control.layers({ Karte: strassen, Satellit: satellit }).addTo(karte);
+    for (const kacheln of [strassen, satellit])
+      kacheln.on("tileerror", () => $("bildHinweis").textContent = "Der Kartenhintergrund lädt nicht (Internet?). Deine Strecke siehst du trotzdem.");
+    ebene = L.layerGroup().addTo(karte);
+    karte.on("click", e => antippen(e.latlng));
+  }
+  karte.invalidateSize();
+  ebene.clearLayers();
+  // Beim Filter-Schritt auch die Punkte zeigen, die gerade wegfallen
+  const weg = getroffen(s);
+  const p = s.filter ? meine().werte.filter(w => hatGps(w) && Number.isFinite(w[zustand.groesse])) : punkte();
+  if (!p.length) {
+    $("bildHinweis").textContent = "Diese Datei enthält keine GPS-Positionen, darum gibt es keine Strecke. Mit „Neu starten“ kannst du eine andere wählen.";
+    erledigt();
+    return;
+  }
+  const g = zustand.groesse;
+  const min = quantil(p.map(w => w[g]), 0.02), max = quantil(p.map(w => w[g]), 0.98);
+  for (const w of p) {
+    let f = s.farbig ? farbe(w[g], min, max) : "#8a938e";
+    if (weg(w)) f = "#d55e00";
+    if (!s.farbig && !s.filter) zustand.abschnitte.forEach((a, i) => { if (imAbschnitt(w, a)) f = FARBEN[i]; });
+    const punkt = L.circleMarker([w.Latitude, w.Longitude], { radius: 6, stroke: false, fillColor: f, fillOpacity: 0.9 });
+    if (s.id === "karte") punkt.bindPopup(`${uhr(w.zeit)}<br>${GROESSEN[g]}: ${zahl(w[g])}`);
+    punkt.addTo(ebene);
+  }
+  if (s.zeigeMax) {
+    const hoch = p.reduce((a, b) => b[g] > a[g] ? b : a);
+    L.circleMarker([hoch.Latitude, hoch.Longitude], { radius: 14, color: "#1c2320", fill: false }).addTo(ebene);
+    // Nochmal obenauf, sonst verdecken ihn später gefahrene Punkte
+    L.circleMarker([hoch.Latitude, hoch.Longitude], { radius: 6, stroke: false, fillColor: farbe(hoch[g], min, max), fillOpacity: 1 }).addTo(ebene);
+  }
+  if (neuZentrieren) karte.fitBounds(p.map(w => [w.Latitude, w.Longitude]), { padding: [20, 20] });
+}
+
+function antippen(ort) {
+  const s = schritte[zustand.schritt];
+  if (!s.suche && s.abschnitt === undefined) return;
+  const p = punkte(), g = zustand.groesse;
+  const ziel = { Latitude: ort.lat, Longitude: ort.lng };
+  const nah = p.reduce((a, b) => meter(ziel, b) < meter(ziel, a) ? b : a);
+  // Antippen weit neben der Strecke zählt nicht (etwa 30 Pixel)
+  if (karte.latLngToContainerPoint(ort).distanceTo(karte.latLngToContainerPoint([nah.Latitude, nah.Longitude])) > 30)
+    return melden("Tippe direkt auf die Strecke.");
+
+  if (s.suche) {
+    const hoch = p.reduce((a, b) => b[g] > a[g] ? b : a);
+    const treffer = meter(ziel, hoch) < 60;
+    if (treffer || ++versuche >= 3) {
+      L.popup().setLatLng([hoch.Latitude, hoch.Longitude]).setContent(`${zahl(hoch[g])} um ${uhr(hoch.zeit)}`).openOn(karte);
+      melden(treffer ? "Volltreffer!" : "Hier war es. Schau es dir an.");
+      erledigt();
+    } else melden(`Dort waren es ${zahl(nah[g])}. Es geht noch höher.`);
+    return;
+  }
+
+  if (anfang === null) {
+    anfang = nah.zeit;
+    L.circleMarker([nah.Latitude, nah.Longitude], { radius: 10, color: "#1c2320" }).addTo(ebene);
+    return melden("Anfang gesetzt. Jetzt das Ende.");
+  }
+  const neu = { von: Math.min(anfang, nah.zeit), bis: Math.max(anfang, nah.zeit) };
+  anfang = null;
+  if (p.filter(w => imAbschnitt(w, neu)).length < 10) { melden("Das ist sehr kurz. Setz den Anfang nochmal."); return karteZeichnen(s, false); }
+  zustand.abschnitte[s.abschnitt] = neu;
+  delete zustand.fertig.vergleich;
+  erledigt();
+  karteZeichnen(s, false);
+  melden("Markiert. Du kannst auch neu antippen.");
+}
+
+function diagrammZeichnen(s) {
+  if (!window.Chart) { $("bildHinweis").textContent = "Das Diagramm konnte nicht geladen werden. Prüf die Internetverbindung."; return; }
+  const g = s.kurve && s.kurve !== "wahl" ? s.kurve : zustand.groesse;
+  const sekunden = t => { const d = new Date(t); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); };
+  const alsUhr = x => `${String(Math.floor(x / 3600)).padStart(2, "0")}:${String(Math.floor(x % 3600 / 60)).padStart(2, "0")}`;
+  const reihe = (label, werte, farbe, extra) => ({
+    label, data: werte.filter(w => Number.isFinite(w[g])).map(w => ({ x: sekunden(w.zeit), y: w[g] })),
+    borderColor: farbe, backgroundColor: farbe, borderWidth: 1.5, pointRadius: 0, ...extra
+  });
+  let reihen;
+  if (s.kurve) {
+    // Beim Anfangs-Filter nur die ersten 10 Minuten zeigen
+    const alle = meine().werte;
+    const werte = s.filter === "start" ? alle.filter(w => w.zeit < alle[0].zeit + 600000) : alle;
+    reihen = [reihe("Deine Fahrt", werte, LINIEN[0])];
+    const weg = werte.filter(getroffen(s));
+    if (weg.length) reihen.push(reihe("fällt weg", weg, "#d55e00", { showLine: false, pointRadius: 3 }));
+  } else {
+    reihen = fahrten.map((f, i) => reihe(f.name.replace(".csv", ""), sauber(f), LINIEN[i % LINIEN.length]));
+  }
+  if (diagramm) diagramm.destroy();
+  diagramm = new Chart($("diagramm"), {
+    type: "line",
+    data: { datasets: reihen },
+    options: {
+      maintainAspectRatio: false, animation: false, parsing: false,
+      interaction: { mode: "nearest", axis: "x", intersect: false },
+      scales: { x: { type: "linear", ticks: { callback: alsUhr } }, y: { title: { display: true, text: GROESSEN[g] } } },
+      plugins: { tooltip: { callbacks: { title: t => alsUhr(t[0].parsed.x) } } }
+    }
+  });
+}
+
+function endeAnzeigen(box) {
+  const zeile = (zahlText, text) => { box.append(el("div", zahlText, "zahl"), el("div", text)); };
+  zeile(String(meine().werte.length), "Messungen gesammelt");
+  zeile(Math.round(anteil()) + " %", "davon beim Bereinigen aussortiert");
+  zeile(`${zahl(abschnittsMittel(0))} / ${zahl(abschnittsMittel(1))}`, `Park/Wald / Wohngebiet, ${GROESSEN[zustand.groesse]}`);
+  const antwort = id => schritte.find(s => s.id === id).antworten[zustand.wahl[id]] ?? "–";
+  box.append(el("p", `Deine Vermutung zum höchsten Wert: ${antwort("ursache")}`));
+  if (!zustand.fertig.ende && window.confetti) confetti({ particleCount: 140, spread: 80, origin: { y: 0.7 }, disableForReducedMotion: true });
+  zustand.fertig.ende = true;
+}
+
+// ---------- Bedienung ----------
+function gehe(richtung) {
+  zustand.schritt = Math.min(schritte.length - 1, Math.max(0, zustand.schritt + richtung));
+  zeigen();
+}
+$("weiter").onclick = () => gehe(1);
+$("zurueck").onclick = () => gehe(-1);
+$("neu").onclick = () => {
+  if (!confirm("Wirklich von vorne anfangen? Deine Antworten werden gelöscht.")) return;
+  try { localStorage.removeItem(SPEICHER); } catch (e) {}
+  location.reload();
+};
+
+// Notausgang für die Leitung: Fortschrittsbalken 2 Sekunden gedrückt halten
+let halten;
+$("weg").onpointerdown = () => halten = setTimeout(() => {
+  if (!fahrten.length) return alert("Bitte zuerst eine Fahrt laden.");
+  gehe(1);
+}, 2000);
+$("weg").onpointerup = $("weg").onpointerleave = $("weg").onpointercancel = () => clearTimeout(halten);
+
+try {
+  const alt = JSON.parse(localStorage.getItem(SPEICHER));
+  if (alt) {
+    zustand = { ...leer(), ...alt };
+    fahrten = zustand.dateien.map(d => parsen(d.name, d.text)).filter(Boolean);
+    if (!fahrten.length) zustand = leer();
+  }
+} catch (e) {}
+zeigen();
+</script>
+</body>
+</html>
